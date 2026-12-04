@@ -196,13 +196,9 @@ def track_user_and_chat(user, chat) -> bool:
             if uid not in st["users"]:
                 is_new = True
                 st["users"][uid] = {
-                    "id": user.id,
-                    "name": full_name or (user.username or f"User {user.id}"),
-                    "username": user.username or "",
-                    "blocked": False,
-                    "last_seen": now_ts,
-                    "starts_count": 0,
-                    "force_sub_count": 0,
+                    "id": user.id, "name": full_name or (user.username or f"User {user.id}"),
+                    "username": user.username or "", "blocked": False, "last_seen": now_ts,
+                    "starts_count": 0, "force_sub_count": 0,
                 }
             else:
                 st["users"][uid]["name"] = full_name or st["users"][uid].get("name", "")
@@ -217,12 +213,9 @@ def track_user_and_chat(user, chat) -> bool:
             if ctype in ("group", "supergroup", "channel"):
                 cid = str(chat.id)
                 st["chats"][cid] = {
-                    "id": chat.id,
-                    "title": getattr(chat, "title", None) or f"Chat {chat.id}",
-                    "username": getattr(chat, "username", "") or "",
-                    "type": ctype,
-                    "active": True,
-                    "last_seen": now_ts,
+                    "id": chat.id, "title": getattr(chat, "title", None) or f"Chat {chat.id}",
+                    "username": getattr(chat, "username", "") or "", "type": ctype,
+                    "active": True, "last_seen": now_ts,
                 }
     mutate_state(_op)
     return is_new
@@ -323,7 +316,7 @@ def build_add_to_group_url():
     return f"https://t.me/{username}?startgroup=true" if username else None
 
 
-# ================== أدوات الرسائل (نظام الحذف الصارم) ==================
+# ================== أدوات الرسائل (نظام الحذف الصارم 100%) ==================
 def safe_delete_message(chat_id, message_id) -> None:
     if not chat_id or not message_id:
         return
@@ -336,31 +329,9 @@ def safe_delete_message(chat_id, message_id) -> None:
 def replace_with_new_message(chat_id, old_message_id, text,
                              reply_markup=None, parse_mode="HTML",
                              disable_web_page_preview=True):
-    """
-    نظام الحذف الصارم:
-    - إذا كان هناك رسالة سابقة، نحاول حذفها.
-    - إذا فشل الحذف (مثلاً في قناة أو مجموعة)، نقوم بتعديلها (edit) لتكون نصاً جديداً.
-    - ثم نرسل الكليشة الجديدة (فقط إذا لم نستطع التعديل).
-    هذا يضمن عدم بقاء أي رسائل قديمة معلقة.
-    """
+    """يحذف الرسالة القديمة فوراً ثم يرسل الجديدة. لا بقاء لأي أثر."""
     if old_message_id:
-        try:
-            # محاولة التعديل أولاً (أسرع وأضمن)
-            bot.edit_message_text(
-                text,
-                chat_id=chat_id,
-                message_id=old_message_id,
-                parse_mode=parse_mode,
-                reply_markup=reply_markup,
-                disable_web_page_preview=disable_web_page_preview,
-            )
-            return bot.Message(chat_id, old_message_id, None)  # علامة نجاح
-        except Exception:
-            # فشل التعديل (ربما الرسالة ليست نصية أو لا يمكن تعديلها)
-            # نحذفها
-            safe_delete_message(chat_id, old_message_id)
-
-    # إرسال رسالة جديدة
+        safe_delete_message(chat_id, old_message_id)
     try:
         return bot.send_message(
             chat_id, text, parse_mode=parse_mode,
@@ -399,11 +370,21 @@ def send_configured_media_message(chat_id, media_key, text,
                             reply_markup=reply_markup, reply_to_message_id=reply_to_message_id)
 
 
-# ================== الإشعارات ==================
+# ================== الإشعارات المنفصلة (نص + زر رجوع) ==================
+def build_notification_close_markup():
+    """زر رجوع/إخفاء للإشعارات المنفصلة."""
+    kb = telebot.types.InlineKeyboardMarkup(row_width=1)
+    kb.add(telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"))
+    return kb
+
+
 def notify_admins(notif_key: str, text: str, reply_markup=None) -> None:
     st = load_state()
     if not st.get("notifications", {}).get(notif_key, True):
         return
+    # نظام الإشعارات المنفصل: نص منفصل + زر رجوع
+    if reply_markup is None:
+        reply_markup = build_notification_close_markup()
     for aid in ADMIN_IDS:
         try:
             bot.send_message(aid, text, parse_mode="HTML",
@@ -430,9 +411,13 @@ def build_join_notification(user, starts_count: int):
             f"<b>1. الاسم: {mention}</b>\n"
             f"<b>2. المعرف: <code>{escape_html(uname)}</code></b>\n"
             f"<b>3. الأيدي: <code>{user.id}</code></b>\n"
-            f"<b>5. عدد دخول المستخدم البوت: <code>{starts_count}</code></b>")
-    kb = telebot.types.InlineKeyboardMarkup(row_width=1)
-    kb.add(telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"))
+            f"<b>5. عدد دخول المستخدم البوت: <code>{starts_count}</code></b>\n\n"
+            f"<b>مراسلة المستخدم:</b> {escape_html(name)}")
+    kb = telebot.types.InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"),
+        telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"),
+    )
     return text, kb
 
 
@@ -446,8 +431,11 @@ def build_force_sub_notification(user, force_sub_count: int):
             f"<b>3. الأيدي: <code>{user.id}</code></b>\n"
             f"<b>5. عدد التنبيهات بالاشتراك: <code>{force_sub_count}</code></b>\n\n"
             "<b>المستخدم حاول التحميل قبل الاشتراك في القنوات المطلوبة.</b>")
-    kb = telebot.types.InlineKeyboardMarkup(row_width=1)
-    kb.add(telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"))
+    kb = telebot.types.InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"),
+        telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"),
+    )
     return text, kb
 
 
@@ -461,8 +449,11 @@ def build_ban_notification(user, blocked_count: int):
             f"<b>3. الأيدي: <code>{user.id}</code></b>\n"
             f"<b>5. عدد الذين حظروا البوت: <code>{blocked_count}</code></b>\n\n"
             "<b>قام هذا المستخدم بحظر / إيقاف البوت.</b>")
-    kb = telebot.types.InlineKeyboardMarkup(row_width=1)
-    kb.add(telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"))
+    kb = telebot.types.InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"),
+        telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"),
+    )
     return text, kb
 
 
@@ -478,9 +469,10 @@ def build_group_add_notification(chat, actor, group_adds_count: int):
             f"<b>3. الأيدي: <code>{chat.id}</code></b>\n"
             f"<b>5. عدد الذين أضافوا البوت: <code>{group_adds_count}</code></b>\n\n"
             f"<b>أضافها: {format_user_mention(actor) if actor else '<b>مستخدم</b>'}</b>")
-    kb = telebot.types.InlineKeyboardMarkup(row_width=1)
+    kb = telebot.types.InlineKeyboardMarkup(row_width=2)
     if url:
         kb.add(telebot.types.InlineKeyboardButton(f"دخول {chat_name}", url=url))
+    kb.add(telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"))
     return text, kb
 
 
@@ -685,7 +677,7 @@ def build_force_delete_confirm_markup(idx: int):
     kb.add(telebot.types.InlineKeyboardButton("أحذف الآن", callback_data=f"fsub|del_now|{idx}"),
            telebot.types.InlineKeyboardButton("رجوع", callback_data=f"fsub|view|{idx}"))
     return kb
-    # ================== إحصائيات البوت ==================
+   # ================== إحصائيات البوت ==================
 def format_size(num_bytes: int) -> str:
     if num_bytes < 1024:
         return f"{num_bytes} B"
@@ -1242,20 +1234,6 @@ def estimate_size_bytes(info: dict) -> int:
     return 0
 
 
-def safe_edit_or_send(chat_id, msg_id, text, reply_markup=None) -> None:
-    if msg_id:
-        try:
-            bot.edit_message_text(text, chat_id=chat_id, message_id=msg_id,
-                                  parse_mode="HTML", reply_markup=reply_markup)
-            return
-        except Exception:
-            pass
-    try:
-        bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=reply_markup)
-    except Exception as e:
-        log_error("safe_edit_or_send", e)
-
-
 def cleanup_files(prefix: str) -> None:
     for fname in os.listdir(DOWNLOAD_DIR):
         if fname.startswith(prefix):
@@ -1322,18 +1300,36 @@ def find_output_mp3(prefix: str):
     return None
 
 
+def delete_all_temp_status_messages(chat_id, status_mids: list) -> None:
+    """نظام الحذف الصارم: يحذف كل رسائل الحالة المؤقتة (قائمة انتظار + جارٍ البحث...)."""
+    for mid in status_mids:
+        if mid:
+            try:
+                safe_delete_message(chat_id, mid)
+            except Exception:
+                pass
+
+
 def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
     global active_downloads
     q_key = normalize_query(query)
     inflight_key = f"{user_id}:{q_key}"
 
-    # نظام الحذف الصارم: نحذف رسالة المستخدم الأصلية لحظة بدء الطلب
+    # نحتفظ بقائمة بكل معرفات رسائل الحالة المؤقتة لحذفها كلها في النهاية
+    temp_status_mids = [status_mid]
+
+    # حذف رسالة الطلب الأصلية للمستخدم (مثل "يوت ...")
     safe_delete_message(chat_id, reply_to_id)
 
     with inflight_lock:
         if inflight_key in inflight_keys:
             record_stat("dedup_skipped")
-            safe_edit_or_send(chat_id, status_mid, "<b>هذا الطلب قيد التنفيذ حالياً...</b>")
+            try:
+                msg = bot.send_message(chat_id, "<b>هذا الطلب قيد التنفيذ حالياً...</b>", parse_mode="HTML")
+                temp_status_mids.append(msg.message_id if msg else None)
+            except Exception:
+                pass
+            delete_all_temp_status_messages(chat_id, temp_status_mids)
             return
         inflight_keys.add(inflight_key)
 
@@ -1349,16 +1345,41 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
                     cache["by_track_id"][track_id]["updated_at"] = int(time.time())
                     save_cache(cache)
                 record_stat("cache_hits")
-                # حذف رسالة الحالة فوراً بعد إرسال الملف من الكاش
-                safe_delete_message(chat_id, status_mid)
+                # حذف كل رسائل الحالة المؤقتة
+                delete_all_temp_status_messages(chat_id, temp_status_mids)
                 return
 
-        safe_edit_or_send(chat_id, status_mid, "<b>في قائمة الانتظار...</b>")
+        # تعديل رسالة الحالة الحالية إلى "في قائمة الانتظار"
+        if temp_status_mids[0]:
+            try:
+                bot.edit_message_text("<b>في قائمة الانتظار...</b>", chat_id=chat_id,
+                                      message_id=temp_status_mids[0], parse_mode="HTML")
+            except Exception:
+                try:
+                    msg = bot.send_message(chat_id, "<b>في قائمة الانتظار...</b>", parse_mode="HTML")
+                    if msg:
+                        temp_status_mids.append(msg.message_id)
+                except Exception:
+                    pass
+
         with slot_semaphore:
             with active_lock:
                 active_downloads += 1
             try:
-                safe_edit_or_send(chat_id, status_mid, "<b>جارٍ البحث والتحميل من SoundCloud...</b>")
+                # تعديل رسالة الحالة الحالية إلى "جارٍ البحث والتحميل..."
+                if temp_status_mids[0]:
+                    try:
+                        bot.edit_message_text("<b>جارٍ البحث والتحميل من SoundCloud...</b>",
+                                              chat_id=chat_id, message_id=temp_status_mids[0],
+                                              parse_mode="HTML")
+                    except Exception:
+                        try:
+                            msg = bot.send_message(chat_id, "<b>جارٍ البحث والتحميل من SoundCloud...</b>", parse_mode="HTML")
+                            if msg:
+                                temp_status_mids.append(msg.message_id)
+                        except Exception:
+                            pass
+
                 prefix = f"{chat_id}_{reply_to_id}_{int(time.time() * 1000)}"
                 out_tmpl = os.path.join(DOWNLOAD_DIR, f"{prefix}.%(ext)s")
                 ydl_opts = build_ydl_opts(out_tmpl)
@@ -1407,7 +1428,7 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
                                 }
                                 save_cache(cache)
                                 record_stat("cache_hits")
-                                safe_delete_message(chat_id, status_mid)
+                                delete_all_temp_status_messages(chat_id, temp_status_mids)
                                 return
 
                         ydl.download([info.get("webpage_url") or search_target])
@@ -1440,8 +1461,8 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
                         if sent and sent.audio:
                             sent_file_id = sent.audio.file_id
 
-                    # نظام الحذف الصارم: نحذف كليشة "جارٍ البحث" فوراً بعد إرسال الملف الصوتي
-                    safe_delete_message(chat_id, status_mid)
+                    # نظام الحذف الصارم: حذف كل رسائل الحالة المؤقتة فور إرسال الملف
+                    delete_all_temp_status_messages(chat_id, temp_status_mids)
 
                     cache = load_cache()
                     prev_record = cache["by_track_id"].get(track_id, {}) if track_id else {}
@@ -1469,13 +1490,19 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
                 except yt_dlp.utils.DownloadError as e:
                     record_stat("downloads_failed")
                     log_error(f"yt_dlp_sc user={user_id} query={query!r}", e)
-                    safe_edit_or_send(chat_id, status_mid,
-                                      "<b>تعذّر التحميل: المقطع غير متاح أو محمي على SoundCloud.</b>")
+                    delete_all_temp_status_messages(chat_id, temp_status_mids)
+                    try:
+                        bot.send_message(chat_id, "<b>تعذّر التحميل: المقطع غير متاح أو محمي على SoundCloud.</b>", parse_mode="HTML")
+                    except Exception:
+                        pass
                 except Exception as e:
                     record_stat("downloads_failed")
                     log_error(f"process_download user={user_id} query={query!r}", e, include_trace=True)
-                    safe_edit_or_send(chat_id, status_mid,
-                                      f"<b>تعذّر إتمام الطلب: {escape_html(str(e))}</b>")
+                    delete_all_temp_status_messages(chat_id, temp_status_mids)
+                    try:
+                        bot.send_message(chat_id, f"<b>تعذّر إتمام الطلب: {escape_html(str(e))}</b>", parse_mode="HTML")
+                    except Exception:
+                        pass
                 finally:
                     cleanup_files(prefix)
             finally:
@@ -1484,7 +1511,7 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
     finally:
         with inflight_lock:
             inflight_keys.discard(inflight_key)
-       # ================== مراقبة الحظر والإضافة ==================
+# ================== مراقبة الحظر والإضافة ==================
 @bot.my_chat_member_handler()
 def on_my_chat_member_update(update):
     chat = update.chat
@@ -1543,6 +1570,17 @@ def on_my_chat_member_update(update):
                 if cid_str in st["chats"]:
                     st["chats"][cid_str]["active"] = False
             mutate_state(_mark_group_left)
+
+
+# ================== إخفاء الإشعارات المنفصلة ==================
+@bot.callback_query_handler(func=lambda c: c.data == "notif|close")
+def on_notification_close_callback(c):
+    """حذف رسالة الإشعار المنفصلة عند الضغط على زر الرجوع/الإخفاء."""
+    try:
+        safe_delete_message(c.message.chat.id, c.message.message_id)
+        bot.answer_callback_query(c.id, "تم إخفاء الإشعار")
+    except Exception:
+        bot.answer_callback_query(c.id)
 
 
 # ================== كولباكات المقطع الصوتي ==================
@@ -1930,7 +1968,6 @@ def handle_pending_admin_input(m) -> bool:
 
             ok, reason = mutate_state(_add_ch)
             pending_admin_actions.pop(uid, None)
-            # نظام الحذف الصارم: تُحذف كليشة الطلب وتُرسل الكليشة الجديدة
             if ok:
                 replace_with_new_message(
                     chat_id, prompt_mid,
@@ -1982,7 +2019,6 @@ def handle_pending_admin_input(m) -> bool:
             st["media"][target_key] = {"type": detected_type, "file_id": file_id}
         mutate_state(_save_m)
         pending_admin_actions.pop(uid, None)
-        # نظام الحذف الصارم: كليشة الطلب تُحذف وتُرسل كليشة النجاح
         replace_with_new_message(
             chat_id, prompt_mid,
             f"<b>تم تعيين {media_type_label(detected_type)} بنجاح لـ ({escape_html(MEDIA_TARGETS.get(target_key, target_key))}).</b>\n\n"
@@ -1994,7 +2030,6 @@ def handle_pending_admin_input(m) -> bool:
     if step == "bcast_wait":
         mode = state_act["mode"]
         pending_admin_actions.pop(uid, None)
-        # نظام الحذف الصارم: كليشة الطلب تُحذف وتُرسل كليشة التقدم
         prog_msg = replace_with_new_message(chat_id, prompt_mid, "<b>جارٍ تجهيز وبدء الإذاعة...</b>")
         prog_mid = prog_msg.message_id if prog_msg else None
         threading.Thread(target=execute_broadcast_worker,
@@ -2005,7 +2040,7 @@ def handle_pending_admin_input(m) -> bool:
     return False
 
 
-# ================== أمر /start ==================
+# ================== أمر /start (مع فحص الاشتراك الإجباري) ==================
 @bot.message_handler(commands=["start"])
 def start(m):
     user = m.from_user
@@ -2031,7 +2066,30 @@ def start(m):
         txt, kb = build_join_notification(user, starts_count)
         notify_admins("join", txt, reply_markup=kb)
 
-    # نظام الحذف الصارم: حذف أي كليشة ترحيب سابقة ثم إرسال الجديدة
+    # ========== نظام الاشتراك الإجباري عند /start ==========
+    if uid:
+        subscribed, missing_channels = check_user_force_subscription(uid)
+        if not subscribed:
+            record_stat("force_sub_blocks")
+
+            def _inc_fs(st):
+                ukey = str(uid)
+                if ukey in st["users"]:
+                    st["users"][ukey]["force_sub_count"] = int(st["users"][ukey].get("force_sub_count", 0)) + 1
+            mutate_state(_inc_fs)
+            st_now = load_state()
+            fs_count = int(st_now.get("users", {}).get(str(uid), {}).get("force_sub_count", 0))
+            txt, kb = build_force_sub_notification(user, fs_count)
+            notify_admins("force_sub", txt, reply_markup=kb)
+
+            send_configured_media_message(
+                m.chat.id, "force_sub",
+                build_force_sub_prompt_text(user, missing_channels),
+                reply_markup=build_force_sub_prompt_markup(missing_channels),
+            )
+            return
+
+    # إذا كان مشتركاً (أو مبرمجاً)، نرسل الترحيب
     send_configured_media_message(
         m.chat.id, "welcome", build_welcome_text(user),
         reply_markup=build_start_markup(uid),
@@ -2060,7 +2118,7 @@ def handle_all_messages(m):
 
     record_stat("interactions")
 
-    # ========== نظام الاشتراك الإجباري (يتم فحصه عند كل طلب) ==========
+    # ========== نظام الاشتراك الإجباري عند كل طلب تحميل ==========
     subscribed, missing_channels = check_user_force_subscription(uid)
     if not subscribed:
         record_stat("force_sub_blocks")
@@ -2126,4 +2184,4 @@ if __name__ == "__main__":
             )
         except Exception as e:
             log_error("infinity_polling", e, include_trace=True)
-            time.sleep(5)     
+            time.sleep(5)
