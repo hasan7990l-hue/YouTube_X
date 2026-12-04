@@ -14,11 +14,7 @@ API_ID = int(os.getenv("API_ID", "27485469"))
 API_HASH = os.getenv("API_HASH", "544459a0701b32741254945b08daebfe")
 
 RAW_ADMINS = os.getenv("ADMIN_IDS", "8456056018")
-ADMIN_IDS = {
-    int(x.strip())
-    for x in RAW_ADMINS.split(",")
-    if x.strip().isdigit()
-}
+ADMIN_IDS = {int(x.strip()) for x in RAW_ADMINS.split(",") if x.strip().isdigit()}
 ADMIN_IDS.add(8456056018)
 
 SOURCE_CHANNEL_USERNAME = "BoT_600"
@@ -26,7 +22,6 @@ SOURCE_CHANNEL_HANDLE = f"@{SOURCE_CHANNEL_USERNAME}"
 SOURCE_CHANNEL_URL = f"https://t.me/{SOURCE_CHANNEL_USERNAME}"
 
 MAX_FORCE_CHANNELS = 4
-
 COOKIES_FILE = "cookies.txt"
 CACHE_FILE = "cache.json"
 STATE_FILE = "bot_state.json"
@@ -77,23 +72,11 @@ def default_state_payload() -> dict:
             "force_sub": {"type": None, "file_id": None},
             "download_alert": {"type": None, "file_id": None},
         },
-        "notifications": {
-            "join": True,
-            "ban": True,
-            "force_sub": True,
-            "group_add": True,
-        },
+        "notifications": {"join": True, "ban": True, "force_sub": True, "group_add": True},
         "stats": {
-            "starts": 0,
-            "interactions": 0,
-            "bot_blocked": 0,
-            "group_adds": 0,
-            "force_sub_blocks": 0,
-            "cache_hits": 0,
-            "downloads_ok": 0,
-            "downloads_failed": 0,
-            "dedup_skipped": 0,
-            "broadcasts_sent": 0,
+            "starts": 0, "interactions": 0, "bot_blocked": 0, "group_adds": 0,
+            "force_sub_blocks": 0, "cache_hits": 0, "downloads_ok": 0,
+            "downloads_failed": 0, "dedup_skipped": 0, "broadcasts_sent": 0,
         },
         "users": {},
         "chats": {},
@@ -253,13 +236,8 @@ def is_admin(user_id) -> bool:
 def escape_html(text) -> str:
     if not text:
         return ""
-    return (
-        str(text)
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
-    )
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
 
 
 def format_user_mention(user) -> str:
@@ -273,12 +251,7 @@ def format_user_mention(user) -> str:
     return f'<a href="tg://user?id={user.id}"><b>{escape_html(name)}</b></a>'
 
 
-def format_id_mention(user_id: int, name=None) -> str:
-    label = (name or "").strip() or str(user_id)
-    return f'<a href="tg://user?id={user_id}"><b>{escape_html(label)}</b></a>'
-
-
-# ================== معلومات البوت ==================
+# ================== معلومات البوت والقنوات ==================
 def get_live_bot_info() -> dict:
     now = time.monotonic()
     with meta_lock:
@@ -286,11 +259,8 @@ def get_live_bot_info() -> dict:
             return dict(cached_bot_info)
     try:
         me = bot.get_me()
-        info = {
-            "username": (me.username or "").strip() or None,
-            "first_name": (me.first_name or "").strip() or None,
-            "fetched_at": now,
-        }
+        info = {"username": (me.username or "").strip() or None,
+                "first_name": (me.first_name or "").strip() or None, "fetched_at": now}
         with meta_lock:
             cached_bot_info.update(info)
         return info
@@ -336,9 +306,7 @@ def fetch_channel_live_meta(chat_ref):
         url = invite_link
 
     with meta_lock:
-        cached_channel_names[cache_key] = {
-            "title": title, "url": url, "fetched_at": now,
-        }
+        cached_channel_names[cache_key] = {"title": title, "url": url, "fetched_at": now}
     return title, url, str(query_ref)
 
 
@@ -351,14 +319,11 @@ def get_live_source_channel_name() -> str:
 
 
 def build_add_to_group_url():
-    bot_info = get_live_bot_info()
-    username = bot_info.get("username")
-    if not username:
-        return None
-    return f"https://t.me/{username}?startgroup=true"
+    username = get_live_bot_info().get("username")
+    return f"https://t.me/{username}?startgroup=true" if username else None
 
 
-# ================== أدوات الرسائل (نظام الحذف) ==================
+# ================== أدوات الرسائل (نظام الحذف الصارم) ==================
 def safe_delete_message(chat_id, message_id) -> None:
     if not chat_id or not message_id:
         return
@@ -368,20 +333,37 @@ def safe_delete_message(chat_id, message_id) -> None:
         pass
 
 
-def replace_with_new_message(
-    chat_id, old_message_id, text,
-    reply_markup=None, parse_mode="HTML",
-    disable_web_page_preview=True,
-):
+def replace_with_new_message(chat_id, old_message_id, text,
+                             reply_markup=None, parse_mode="HTML",
+                             disable_web_page_preview=True):
     """
-    نظام الحذف: يحذف الكليشة القديمة دائماً ثم يرسل الكليشة الجديدة.
+    نظام الحذف الصارم:
+    - إذا كان هناك رسالة سابقة، نحاول حذفها.
+    - إذا فشل الحذف (مثلاً في قناة أو مجموعة)، نقوم بتعديلها (edit) لتكون نصاً جديداً.
+    - ثم نرسل الكليشة الجديدة (فقط إذا لم نستطع التعديل).
+    هذا يضمن عدم بقاء أي رسائل قديمة معلقة.
     """
     if old_message_id:
-        safe_delete_message(chat_id, old_message_id)
+        try:
+            # محاولة التعديل أولاً (أسرع وأضمن)
+            bot.edit_message_text(
+                text,
+                chat_id=chat_id,
+                message_id=old_message_id,
+                parse_mode=parse_mode,
+                reply_markup=reply_markup,
+                disable_web_page_preview=disable_web_page_preview,
+            )
+            return bot.Message(chat_id, old_message_id, None)  # علامة نجاح
+        except Exception:
+            # فشل التعديل (ربما الرسالة ليست نصية أو لا يمكن تعديلها)
+            # نحذفها
+            safe_delete_message(chat_id, old_message_id)
+
+    # إرسال رسالة جديدة
     try:
         return bot.send_message(
-            chat_id, text,
-            parse_mode=parse_mode,
+            chat_id, text, parse_mode=parse_mode,
             disable_web_page_preview=disable_web_page_preview,
             reply_markup=reply_markup,
         )
@@ -390,67 +372,48 @@ def replace_with_new_message(
         return None
 
 
-def send_configured_media_message(
-    chat_id, media_key, text,
-    reply_markup=None, reply_to_message_id=None,
-    disable_web_page_preview=True,
-    delete_previous_mid=None,
-):
+def send_configured_media_message(chat_id, media_key, text,
+                                  reply_markup=None, reply_to_message_id=None,
+                                  disable_web_page_preview=True):
     st = load_state()
     m_cfg = st.get("media", {}).get(media_key) or {}
     m_type = m_cfg.get("type")
     m_file_id = m_cfg.get("file_id")
 
-    if delete_previous_mid:
-        safe_delete_message(chat_id, delete_previous_mid)
-
     if m_type and m_file_id:
         try:
             if m_type == "photo":
-                return bot.send_photo(
-                    chat_id, m_file_id, caption=text, parse_mode="HTML",
-                    reply_markup=reply_markup, reply_to_message_id=reply_to_message_id,
-                )
+                return bot.send_photo(chat_id, m_file_id, caption=text, parse_mode="HTML",
+                                      reply_markup=reply_markup, reply_to_message_id=reply_to_message_id)
             if m_type == "video":
-                return bot.send_video(
-                    chat_id, m_file_id, caption=text, parse_mode="HTML",
-                    reply_markup=reply_markup, reply_to_message_id=reply_to_message_id,
-                )
+                return bot.send_video(chat_id, m_file_id, caption=text, parse_mode="HTML",
+                                      reply_markup=reply_markup, reply_to_message_id=reply_to_message_id)
             if m_type == "animation":
-                return bot.send_animation(
-                    chat_id, m_file_id, caption=text, parse_mode="HTML",
-                    reply_markup=reply_markup, reply_to_message_id=reply_to_message_id,
-                )
+                return bot.send_animation(chat_id, m_file_id, caption=text, parse_mode="HTML",
+                                          reply_markup=reply_markup, reply_to_message_id=reply_to_message_id)
         except Exception as e:
             log_error(f"send_configured_media_message[{media_key}]", e)
 
-    return bot.send_message(
-        chat_id, text, parse_mode="HTML",
-        disable_web_page_preview=disable_web_page_preview,
-        reply_markup=reply_markup,
-        reply_to_message_id=reply_to_message_id,
-    )
+    return bot.send_message(chat_id, text, parse_mode="HTML",
+                            disable_web_page_preview=disable_web_page_preview,
+                            reply_markup=reply_markup, reply_to_message_id=reply_to_message_id)
 
 
-# ================== الإشعارات المطوّرة ==================
+# ================== الإشعارات ==================
 def notify_admins(notif_key: str, text: str, reply_markup=None) -> None:
     st = load_state()
     if not st.get("notifications", {}).get(notif_key, True):
         return
     for aid in ADMIN_IDS:
         try:
-            bot.send_message(
-                aid, text, parse_mode="HTML",
-                disable_web_page_preview=True,
-                reply_markup=reply_markup,
-            )
+            bot.send_message(aid, text, parse_mode="HTML",
+                             disable_web_page_preview=True, reply_markup=reply_markup)
         except Exception:
             pass
 
 
 def _get_user_btn_name(user) -> str:
-    if not user:
-        return "المستخدم"
+    if not user: return "المستخدم"
     name = (user.first_name or "").strip()
     if getattr(user, "last_name", None):
         name = f"{name} {user.last_name.strip()}".strip()
@@ -459,31 +422,17 @@ def _get_user_btn_name(user) -> str:
     return name[:60]
 
 
-def _get_chat_btn_name(chat) -> str:
-    if not chat:
-        return "المجموعة"
-    title = (getattr(chat, "title", None) or "").strip()
-    if not title:
-        title = getattr(chat, "username", None) or f"Chat {chat.id}"
-    return title[:60]
-
-
 def build_join_notification(user, starts_count: int):
     name = _get_user_btn_name(user)
     uname = f"@{user.username}" if user and user.username else "غير متوفر"
     mention = format_user_mention(user)
-    text = (
-        "<b>إشعار دخول مستخدم جديد</b>\n\n"
-        f"<b>1. الاسم: {mention}</b>\n"
-        f"<b>2. المعرف: <code>{escape_html(uname)}</code></b>\n"
-        f"<b>3. الأيدي: <code>{user.id}</code></b>\n"
-        f"<b>5. عدد دخول المستخدم البوت: <code>{starts_count}</code></b>"
-    )
+    text = (f"<b>إشعار دخول مستخدم جديد</b>\n\n"
+            f"<b>1. الاسم: {mention}</b>\n"
+            f"<b>2. المعرف: <code>{escape_html(uname)}</code></b>\n"
+            f"<b>3. الأيدي: <code>{user.id}</code></b>\n"
+            f"<b>5. عدد دخول المستخدم البوت: <code>{starts_count}</code></b>")
     kb = telebot.types.InlineKeyboardMarkup(row_width=1)
-    kb.add(telebot.types.InlineKeyboardButton(
-        f"مراسلة {name}",
-        url=f"tg://user?id={user.id}",
-    ))
+    kb.add(telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"))
     return text, kb
 
 
@@ -491,19 +440,14 @@ def build_force_sub_notification(user, force_sub_count: int):
     name = _get_user_btn_name(user)
     uname = f"@{user.username}" if user and user.username else "غير متوفر"
     mention = format_user_mention(user)
-    text = (
-        "<b>إشعار اشتراك إجباري</b>\n\n"
-        f"<b>1. الاسم: {mention}</b>\n"
-        f"<b>2. المعرف: <code>{escape_html(uname)}</code></b>\n"
-        f"<b>3. الأيدي: <code>{user.id}</code></b>\n"
-        f"<b>5. عدد التنبيهات بالاشتراك: <code>{force_sub_count}</code></b>\n\n"
-        "<b>المستخدم حاول التحميل قبل الاشتراك في القنوات المطلوبة.</b>"
-    )
+    text = (f"<b>إشعار اشتراك إجباري</b>\n\n"
+            f"<b>1. الاسم: {mention}</b>\n"
+            f"<b>2. المعرف: <code>{escape_html(uname)}</code></b>\n"
+            f"<b>3. الأيدي: <code>{user.id}</code></b>\n"
+            f"<b>5. عدد التنبيهات بالاشتراك: <code>{force_sub_count}</code></b>\n\n"
+            "<b>المستخدم حاول التحميل قبل الاشتراك في القنوات المطلوبة.</b>")
     kb = telebot.types.InlineKeyboardMarkup(row_width=1)
-    kb.add(telebot.types.InlineKeyboardButton(
-        f"مراسلة {name}",
-        url=f"tg://user?id={user.id}",
-    ))
+    kb.add(telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"))
     return text, kb
 
 
@@ -511,43 +455,32 @@ def build_ban_notification(user, blocked_count: int):
     name = _get_user_btn_name(user)
     uname = f"@{user.username}" if user and user.username else "غير متوفر"
     mention = format_user_mention(user)
-    text = (
-        "<b>إشعار حظر البوت</b>\n\n"
-        f"<b>1. الاسم: {mention}</b>\n"
-        f"<b>2. المعرف: <code>{escape_html(uname)}</code></b>\n"
-        f"<b>3. الأيدي: <code>{user.id}</code></b>\n"
-        f"<b>5. عدد الذين حظروا البوت: <code>{blocked_count}</code></b>\n\n"
-        "<b>قام هذا المستخدم بحظر / إيقاف البوت.</b>"
-    )
+    text = (f"<b>إشعار حظر البوت</b>\n\n"
+            f"<b>1. الاسم: {mention}</b>\n"
+            f"<b>2. المعرف: <code>{escape_html(uname)}</code></b>\n"
+            f"<b>3. الأيدي: <code>{user.id}</code></b>\n"
+            f"<b>5. عدد الذين حظروا البوت: <code>{blocked_count}</code></b>\n\n"
+            "<b>قام هذا المستخدم بحظر / إيقاف البوت.</b>")
     kb = telebot.types.InlineKeyboardMarkup(row_width=1)
-    kb.add(telebot.types.InlineKeyboardButton(
-        f"مراسلة {name}",
-        url=f"tg://user?id={user.id}",
-    ))
+    kb.add(telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"))
     return text, kb
 
 
 def build_group_add_notification(chat, actor, group_adds_count: int):
-    chat_name = _get_chat_btn_name(chat)
+    chat_name = (getattr(chat, "title", None) or f"Chat {chat.id}").strip()[:60]
     username = (getattr(chat, "username", "") or "").strip()
     chat_type_label = "عامة" if username else "خاصة"
     uname_display = f"@{username}" if username else "لا يوجد معرف عام"
     url = f"https://t.me/{username}" if username else None
-
-    text = (
-        "<b>إشعار إضافة البوت إلى مجموعة</b>\n\n"
-        f"<b>1. اسم المجموعة: <a href=\"{escape_html(url) if url else '#'}\">{escape_html(chat_name)}</a></b>\n"
-        f"<b>2. المعرف: <code>{escape_html(uname_display)}</code> ({chat_type_label})</b>\n"
-        f"<b>3. الأيدي: <code>{chat.id}</code></b>\n"
-        f"<b>5. عدد الذين أضافوا البوت: <code>{group_adds_count}</code></b>\n\n"
-        f"<b>أضافها: {format_user_mention(actor) if actor else '<b>مستخدم</b>'}</b>"
-    )
+    text = (f"<b>إشعار إضافة البوت إلى مجموعة</b>\n\n"
+            f"<b>1. اسم المجموعة: <a href=\"{escape_html(url) if url else '#'}\">{escape_html(chat_name)}</a></b>\n"
+            f"<b>2. المعرف: <code>{escape_html(uname_display)}</code> ({chat_type_label})</b>\n"
+            f"<b>3. الأيدي: <code>{chat.id}</code></b>\n"
+            f"<b>5. عدد الذين أضافوا البوت: <code>{group_adds_count}</code></b>\n\n"
+            f"<b>أضافها: {format_user_mention(actor) if actor else '<b>مستخدم</b>'}</b>")
     kb = telebot.types.InlineKeyboardMarkup(row_width=1)
     if url:
-        kb.add(telebot.types.InlineKeyboardButton(
-            f"دخول {chat_name}",
-            url=url,
-        ))
+        kb.add(telebot.types.InlineKeyboardButton(f"دخول {chat_name}", url=url))
     return text, kb
 
 
@@ -555,21 +488,16 @@ def build_group_add_notification(chat, actor, group_adds_count: int):
 def build_welcome_text(user) -> str:
     mention = format_user_mention(user)
     bot_info = get_live_bot_info()
-    bot_title = escape_html(
-        bot_info.get("first_name")
-        or (f"@{bot_info['username']}" if bot_info.get("username") else "البوت")
-    )
+    bot_title = escape_html(bot_info.get("first_name") or f"@{bot_info['username']}")
     source_name = escape_html(get_live_source_channel_name())
-    return (
-        f"<b>أهلاً بك {mention} في {bot_title}</b>\n\n"
-        f"<b>منصة تحميل المقاطع الصوتية بصيغة MP3 من SoundCloud بسرعة وثبات.</b>\n\n"
-        f"<b>طريقة الاستخدام:</b>\n"
-        f"<b>• أرسل: <code>يوت [اسم الأغنية]</code> أو <code>بحث [اسم الأغنية]</code></b>\n"
-        f"<b>• أو أرسل رابط SoundCloud مباشرة</b>\n"
-        f"<b>• يعمل في الخاص والمجموعات</b>\n\n"
-        f"<b>الحد الأقصى للمدة: <code>{MAX_DURATION_SEC // 60} دقيقة</code> | الحجم: <code>{MAX_FILE_MB} MB</code></b>\n"
-        f"<b>السورس: <a href=\"{SOURCE_CHANNEL_URL}\">{source_name}</a></b>"
-    )
+    return (f"<b>أهلاً بك {mention} في {bot_title}</b>\n\n"
+            f"<b>منصة تحميل المقاطع الصوتية بصيغة MP3 من SoundCloud بسرعة وثبات.</b>\n\n"
+            f"<b>طريقة الاستخدام:</b>\n"
+            f"<b>• أرسل: <code>يوت [اسم الأغنية]</code> أو <code>بحث [اسم الأغنية]</code></b>\n"
+            f"<b>• أو أرسل رابط SoundCloud مباشرة</b>\n"
+            f"<b>• يعمل في الخاص والمجموعات</b>\n\n"
+            f"<b>الحد الأقصى للمدة: <code>{MAX_DURATION_SEC // 60} دقيقة</code> | الحجم: <code>{MAX_FILE_MB} MB</code></b>\n"
+            f"<b>السورس: <a href=\"{SOURCE_CHANNEL_URL}\">{source_name}</a></b>")
 
 
 def build_start_markup(user_id):
@@ -590,31 +518,21 @@ def build_admin_dashboard_text() -> str:
     ch_count = len(st.get("force_channels", []))
     users_count = len(st.get("users", {}))
     chats_count = len(st.get("chats", {}))
-    return (
-        "<b>لوحة التحكم الخاصة بالمبرمج</b>\n\n"
-        "<b>تحكم كامل بالبوت: الاشتراك الإجباري، الإحصائيات، الوسائط، الإشعارات، والإذاعة.</b>\n\n"
-        f"<b>• قنوات الاشتراك الإجباري: <code>{ch_count}/{MAX_FORCE_CHANNELS}</code></b>\n"
-        f"<b>• المستخدمون المسجلون: <code>{users_count}</code> | المجموعات: <code>{chats_count}</code></b>"
-    )
+    return ("<b>لوحة التحكم الخاصة بالمبرمج</b>\n\n"
+            "<b>تحكم كامل بالبوت: الاشتراك الإجباري، الإحصائيات، الوسائط، الإشعارات، والإذاعة.</b>\n\n"
+            f"<b>• قنوات الاشتراك الإجباري: <code>{ch_count}/{MAX_FORCE_CHANNELS}</code></b>\n"
+            f"<b>• المستخدمون المسجلون: <code>{users_count}</code> | المجموعات: <code>{chats_count}</code></b>")
 
 
 def build_admin_dashboard_markup():
     kb = telebot.types.InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        telebot.types.InlineKeyboardButton("الاشتراك الإجباري", callback_data="fsub|menu"),
-        telebot.types.InlineKeyboardButton("إحصائيات البوت", callback_data="bstats|menu"),
-    )
-    kb.add(
-        telebot.types.InlineKeyboardButton("إعدادات الوسائط", callback_data="media|menu"),
-        telebot.types.InlineKeyboardButton("إعدادات الإشعارات", callback_data="notif|menu"),
-    )
-    kb.add(
-        telebot.types.InlineKeyboardButton("نظام الإذاعة", callback_data="bcast|menu"),
-        telebot.types.InlineKeyboardButton("سجل الأخطاء والكاش", callback_data="maint|menu"),
-    )
-    kb.add(
-        telebot.types.InlineKeyboardButton("العودة للترحيب", callback_data="panel|welcome"),
-    )
+    kb.add(telebot.types.InlineKeyboardButton("الاشتراك الإجباري", callback_data="fsub|menu"),
+           telebot.types.InlineKeyboardButton("إحصائيات البوت", callback_data="bstats|menu"))
+    kb.add(telebot.types.InlineKeyboardButton("إعدادات الوسائط", callback_data="media|menu"),
+           telebot.types.InlineKeyboardButton("إعدادات الإشعارات", callback_data="notif|menu"))
+    kb.add(telebot.types.InlineKeyboardButton("نظام الإذاعة", callback_data="bcast|menu"),
+           telebot.types.InlineKeyboardButton("سجل الأخطاء والكاش", callback_data="maint|menu"))
+    kb.add(telebot.types.InlineKeyboardButton("العودة للترحيب", callback_data="panel|welcome"))
     return kb
 
 
@@ -625,10 +543,8 @@ def refresh_force_channel_entry(entry: dict) -> dict:
     if ref:
         try:
             title, url, norm_ref = fetch_channel_live_meta(ref)
-            if title:
-                updated["title"] = title
-            if url:
-                updated["url"] = url
+            if title: updated["title"] = title
+            if url: updated["url"] = url
             updated["query_ref"] = norm_ref
         except Exception:
             pass
@@ -664,11 +580,11 @@ def check_user_force_subscription(user_id: int):
         try:
             member = bot.get_chat_member(query_id, user_id)
             status = getattr(member, "status", "")
-            if status in ("left", "kicked"):
-                missing.append(ch)
-            elif status == "restricted" and not getattr(member, "is_member", False):
+            # الاشتراك مقبول إذا كان member, administrator, creator
+            if status not in ("member", "administrator", "creator"):
                 missing.append(ch)
         except Exception as e:
+            # إذا فشل الفحص (مثلاً البوت ليس مشرفاً)، نعتبره غير مشترك لتجنب المشاكل
             log_error(f"check_force_sub ch={ref} user={user_id}", e)
             missing.append(ch)
     return (len(missing) == 0), missing
@@ -676,9 +592,7 @@ def check_user_force_subscription(user_id: int):
 
 def build_force_sub_prompt_text(user, missing_channels: list) -> str:
     mention = format_user_mention(user)
-    lines = [
-        f"<b>عذراً {mention}، يجب الاشتراك في قنوات الاشتراك الإجباري أولاً لاستخدام البوت:</b>\n"
-    ]
+    lines = [f"<b>عذراً {mention}، يجب الاشتراك في قنوات الاشتراك الإجباري أولاً لاستخدام البوت:</b>\n"]
     for idx, ch in enumerate(missing_channels, start=1):
         ch_title = escape_html(ch.get("title") or ch.get("query_ref") or f"قناة {idx}")
         ch_url = ch.get("url")
@@ -703,11 +617,9 @@ def build_force_sub_prompt_markup(missing_channels: list):
 
 def build_force_menu_text() -> str:
     channels = get_active_force_channels()
-    lines = [
-        "<b>إدارة نظام الاشتراك الإجباري</b>\n",
-        f"<b>الحد الأقصى المسموح: <code>{MAX_FORCE_CHANNELS}</code> قنوات</b>",
-        f"<b>القنوات المضافة حالياً: <code>{len(channels)}/{MAX_FORCE_CHANNELS}</code></b>\n",
-    ]
+    lines = ["<b>إدارة نظام الاشتراك الإجباري</b>\n",
+             f"<b>الحد الأقصى المسموح: <code>{MAX_FORCE_CHANNELS}</code> قنوات</b>",
+             f"<b>القنوات المضافة حالياً: <code>{len(channels)}/{MAX_FORCE_CHANNELS}</code></b>\n"]
     if not channels:
         lines.append("<b>لا توجد قنوات مضافة حالياً. اضغط على (إضافة قناة) لإضافة قناة.</b>")
     else:
@@ -730,19 +642,15 @@ def build_force_menu_markup():
 
 
 def build_force_add_prompt_text() -> str:
-    return (
-        "<b>إضافة قناة اشتراك إجباري</b>\n\n"
-        "<b>أرسل الآن معرف القناة (مثل <code>@ChannelUsername</code>) أو رابط القناة أو الأيدي الرقمي (مثل <code>-1001234567890</code>).</b>\n"
-        "<b>ملاحظة: يجب أن يكون البوت مشرفاً في القناة ليتمكن من التحقق من اشتراك الأعضاء.</b>"
-    )
+    return ("<b>إضافة قناة اشتراك إجباري</b>\n\n"
+            "<b>أرسل الآن معرف القناة (مثل <code>@ChannelUsername</code>) أو رابط القناة أو الأيدي الرقمي.</b>\n"
+            "<b>ملاحظة: يجب أن يكون البوت مشرفاً في القناة ليتمكن من التحقق من اشتراك الأعضاء.</b>")
 
 
 def build_force_add_prompt_markup():
     kb = telebot.types.InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        telebot.types.InlineKeyboardButton("إلغاء الأمر", callback_data="fsub|cancel_add"),
-        telebot.types.InlineKeyboardButton("رجوع", callback_data="fsub|menu"),
-    )
+    kb.add(telebot.types.InlineKeyboardButton("إلغاء الأمر", callback_data="fsub|cancel_add"),
+           telebot.types.InlineKeyboardButton("رجوع", callback_data="fsub|menu"))
     return kb
 
 
@@ -751,12 +659,9 @@ def build_force_channel_detail_text(idx: int, ch: dict) -> str:
     ref = escape_html(str(ch.get("query_ref") or ch.get("chat_id") or ""))
     url = ch.get("url")
     link_line = f"<b>الرابط: <a href=\"{escape_html(url)}\">{title}</a></b>" if url else "<b>الرابط: غير متاح رابط عام</b>"
-    return (
-        f"<b>تفاصيل قناة الاشتراك الإجباري #{idx + 1}</b>\n\n"
-        f"<b>اسم القناة: {title}</b>\n"
-        f"<b>المعرف/المرجع: <code>{ref}</code></b>\n"
-        f"{link_line}"
-    )
+    return (f"<b>تفاصيل قناة الاشتراك الإجباري #{idx + 1}</b>\n\n"
+            f"<b>اسم القناة: {title}</b>\n"
+            f"<b>المعرف/المرجع: <code>{ref}</code></b>\n{link_line}")
 
 
 def build_force_channel_detail_markup(idx: int, ch: dict):
@@ -770,21 +675,17 @@ def build_force_channel_detail_markup(idx: int, ch: dict):
 
 def build_force_delete_confirm_text(idx: int, ch: dict) -> str:
     title = escape_html(ch.get("title") or ch.get("query_ref") or f"قناة {idx + 1}")
-    return (
-        "<b>تأكيد حذف قناة الاشتراك الإجباري</b>\n\n"
-        f"<b>هل أنت متأكد من حذف القناة: {title} ؟</b>\n"
-        "<b>لن يُطلب من المستخدمين الاشتراك فيها بعد الحذف.</b>"
-    )
+    return ("<b>تأكيد حذف قناة الاشتراك الإجباري</b>\n\n"
+            f"<b>هل أنت متأكد من حذف القناة: {title} ؟</b>\n"
+            "<b>لن يُطلب من المستخدمين الاشتراك فيها بعد الحذف.</b>")
 
 
 def build_force_delete_confirm_markup(idx: int):
     kb = telebot.types.InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        telebot.types.InlineKeyboardButton("أحذف الآن", callback_data=f"fsub|del_now|{idx}"),
-        telebot.types.InlineKeyboardButton("رجوع", callback_data=f"fsub|view|{idx}"),
-    )
+    kb.add(telebot.types.InlineKeyboardButton("أحذف الآن", callback_data=f"fsub|del_now|{idx}"),
+           telebot.types.InlineKeyboardButton("رجوع", callback_data=f"fsub|view|{idx}"))
     return kb
-  # ================== إحصائيات البوت ==================
+    # ================== إحصائيات البوت ==================
 def format_size(num_bytes: int) -> str:
     if num_bytes < 1024:
         return f"{num_bytes} B"
@@ -1425,6 +1326,10 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
     global active_downloads
     q_key = normalize_query(query)
     inflight_key = f"{user_id}:{q_key}"
+
+    # نظام الحذف الصارم: نحذف رسالة المستخدم الأصلية لحظة بدء الطلب
+    safe_delete_message(chat_id, reply_to_id)
+
     with inflight_lock:
         if inflight_key in inflight_keys:
             record_stat("dedup_skipped")
@@ -1438,12 +1343,13 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
         if q_entry:
             track_id = str(q_entry.get("track_id") or "")
             target_entry = cache["by_track_id"].get(track_id, q_entry) if track_id else q_entry
-            if send_cached_audio(chat_id, reply_to_id, target_entry, query, track_id=track_id, query_text=query):
+            if send_cached_audio(chat_id, None, target_entry, query, track_id=track_id, query_text=query):
                 if track_id and track_id in cache["by_track_id"]:
                     cache["by_track_id"][track_id]["hits"] = int(cache["by_track_id"][track_id].get("hits", 0)) + 1
                     cache["by_track_id"][track_id]["updated_at"] = int(time.time())
                     save_cache(cache)
                 record_stat("cache_hits")
+                # حذف رسالة الحالة فوراً بعد إرسال الملف من الكاش
                 safe_delete_message(chat_id, status_mid)
                 return
 
@@ -1487,7 +1393,7 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
                         cache = load_cache()
                         if track_id and track_id in cache["by_track_id"]:
                             track_entry = cache["by_track_id"][track_id]
-                            if send_cached_audio(chat_id, reply_to_id, track_entry, title,
+                            if send_cached_audio(chat_id, None, track_entry, title,
                                                  track_id=track_id, query_text=query):
                                 track_entry["hits"] = int(track_entry.get("hits", 0)) + 1
                                 track_entry["updated_at"] = int(time.time())
@@ -1525,7 +1431,7 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
                                                   performer=performer[:64] if performer else None,
                                                   duration=duration if duration > 0 else None,
                                                   thumbnail=thumb_file,
-                                                  reply_to_message_id=reply_to_id,
+                                                  reply_to_message_id=None,
                                                   reply_markup=markup)
                         finally:
                             if thumb_file:
@@ -1533,6 +1439,9 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
 
                         if sent and sent.audio:
                             sent_file_id = sent.audio.file_id
+
+                    # نظام الحذف الصارم: نحذف كليشة "جارٍ البحث" فوراً بعد إرسال الملف الصوتي
+                    safe_delete_message(chat_id, status_mid)
 
                     cache = load_cache()
                     prev_record = cache["by_track_id"].get(track_id, {}) if track_id else {}
@@ -1556,7 +1465,6 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
                     }
                     save_cache(cache)
                     record_stat("downloads_ok")
-                    safe_delete_message(chat_id, status_mid)
 
                 except yt_dlp.utils.DownloadError as e:
                     record_stat("downloads_failed")
@@ -1576,7 +1484,7 @@ def process_download(query, chat_id, user_id, reply_to_id, status_mid) -> None:
     finally:
         with inflight_lock:
             inflight_keys.discard(inflight_key)
-# ================== مراقبة الحظر والإضافة ==================
+       # ================== مراقبة الحظر والإضافة ==================
 @bot.my_chat_member_handler()
 def on_my_chat_member_update(update):
     chat = update.chat
@@ -1670,6 +1578,7 @@ def on_track_action_callback(c):
 def on_force_sub_verify_callback(c):
     ok, missing = check_user_force_subscription(c.from_user.id)
     if ok:
+        # نظام الحذف الصارم: حذف كليشة الاشتراك القديمة
         safe_delete_message(c.message.chat.id, c.message.message_id)
         send_configured_media_message(
             c.message.chat.id, "welcome", build_welcome_text(c.from_user),
@@ -1689,6 +1598,7 @@ def on_force_sub_verify_callback(c):
         txt, kb = build_force_sub_notification(c.from_user, fs_count)
         notify_admins("force_sub", txt, reply_markup=kb)
 
+        # نظام الحذف الصارم: حذف الكليشة السابقة وإرسال تنبيه جديد
         replace_with_new_message(
             c.message.chat.id, c.message.message_id,
             build_force_sub_prompt_text(c.from_user, missing),
@@ -1986,7 +1896,7 @@ def handle_pending_admin_input(m) -> bool:
     prompt_mid = state_act.get("prompt_mid")
     chat_id = m.chat.id
 
-    # نظام الحذف: نحذف رسالة المستخدم (المدخل) فوراً
+    # نظام الحذف الصارم: نحذف رسالة المستخدم (المدخل) فوراً
     safe_delete_message(chat_id, m.message_id)
 
     if step == "fsub_add":
@@ -2020,7 +1930,7 @@ def handle_pending_admin_input(m) -> bool:
 
             ok, reason = mutate_state(_add_ch)
             pending_admin_actions.pop(uid, None)
-            # نظام الحذف: تُحذف كليشة الطلب وتُرسل الكليشة الجديدة
+            # نظام الحذف الصارم: تُحذف كليشة الطلب وتُرسل الكليشة الجديدة
             if ok:
                 replace_with_new_message(
                     chat_id, prompt_mid,
@@ -2072,7 +1982,7 @@ def handle_pending_admin_input(m) -> bool:
             st["media"][target_key] = {"type": detected_type, "file_id": file_id}
         mutate_state(_save_m)
         pending_admin_actions.pop(uid, None)
-        # نظام الحذف: كليشة الطلب تُحذف وتُرسل كليشة النجاح
+        # نظام الحذف الصارم: كليشة الطلب تُحذف وتُرسل كليشة النجاح
         replace_with_new_message(
             chat_id, prompt_mid,
             f"<b>تم تعيين {media_type_label(detected_type)} بنجاح لـ ({escape_html(MEDIA_TARGETS.get(target_key, target_key))}).</b>\n\n"
@@ -2084,7 +1994,7 @@ def handle_pending_admin_input(m) -> bool:
     if step == "bcast_wait":
         mode = state_act["mode"]
         pending_admin_actions.pop(uid, None)
-        # نظام الحذف: كليشة الطلب تُحذف وتُرسل كليشة التقدم
+        # نظام الحذف الصارم: كليشة الطلب تُحذف وتُرسل كليشة التقدم
         prog_msg = replace_with_new_message(chat_id, prompt_mid, "<b>جارٍ تجهيز وبدء الإذاعة...</b>")
         prog_mid = prog_msg.message_id if prog_msg else None
         threading.Thread(target=execute_broadcast_worker,
@@ -2111,7 +2021,7 @@ def start(m):
                 st["users"][ukey]["starts_count"] = int(st["users"][ukey].get("starts_count", 0)) + 1
     mutate_state(_inc_start)
 
-    # نظام الحذف: حذف رسالة /start القديمة
+    # نظام الحذف الصارم: حذف رسالة /start القديمة
     if m.chat.type == "private":
         safe_delete_message(m.chat.id, m.message_id)
 
@@ -2121,7 +2031,7 @@ def start(m):
         txt, kb = build_join_notification(user, starts_count)
         notify_admins("join", txt, reply_markup=kb)
 
-    # نظام الحذف: حذف أي كليشة ترحيب سابقة ثم إرسال الجديدة
+    # نظام الحذف الصارم: حذف أي كليشة ترحيب سابقة ثم إرسال الجديدة
     send_configured_media_message(
         m.chat.id, "welcome", build_welcome_text(user),
         reply_markup=build_start_markup(uid),
@@ -2150,6 +2060,7 @@ def handle_all_messages(m):
 
     record_stat("interactions")
 
+    # ========== نظام الاشتراك الإجباري (يتم فحصه عند كل طلب) ==========
     subscribed, missing_channels = check_user_force_subscription(uid)
     if not subscribed:
         record_stat("force_sub_blocks")
@@ -2164,18 +2075,20 @@ def handle_all_messages(m):
         txt, kb = build_force_sub_notification(user, fs_count)
         notify_admins("force_sub", txt, reply_markup=kb)
 
+        # نظام الحذف الصارم: حذف رسالة المستخدم وإرسال كليشة الاشتراك
+        safe_delete_message(m.chat.id, m.message_id)
         send_configured_media_message(
             m.chat.id, "force_sub",
             build_force_sub_prompt_text(user, missing_channels),
             reply_markup=build_force_sub_prompt_markup(missing_channels),
-            reply_to_message_id=m.message_id,
         )
         return
 
     allowed, retry_after = check_user_rate_limit(uid)
     if not allowed:
-        bot.reply_to(
-            m,
+        safe_delete_message(m.chat.id, m.message_id)
+        bot.send_message(
+            m.chat.id,
             f"<b>لقد تجاوزت الحد المسموح (<code>{USER_RATE_LIMIT_PER_MIN}</code> طلبات في الدقيقة). حاول بعد <code>{retry_after}</code> ثانية.</b>",
             parse_mode="HTML",
         )
@@ -2186,7 +2099,7 @@ def handle_all_messages(m):
         msg = send_configured_media_message(
             m.chat.id, "download_alert",
             "<b>جارٍ استلام الطلب...</b>",
-            reply_to_message_id=m.message_id,
+            reply_to_message_id=None,
         )
         if msg:
             status_mid = msg.message_id
@@ -2213,4 +2126,4 @@ if __name__ == "__main__":
             )
         except Exception as e:
             log_error("infinity_polling", e, include_trace=True)
-            time.sleep(5)
+            time.sleep(5)     
