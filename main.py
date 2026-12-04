@@ -60,7 +60,7 @@ user_request_times = {}
 inflight_keys = set()
 pending_admin_actions = {}
 
-# للبحث عن 5 نتائج
+# جلسات البحث (نتائج، كود، إلخ)
 search_sessions = {}
 
 cached_bot_info = {"username": None, "first_name": None, "fetched_at": 0.0}
@@ -329,7 +329,7 @@ def get_live_source_channel_name() -> str:
         return SOURCE_CHANNEL_HANDLE
 
 
-# ================== أدوات الرسائل (نظام الحذف الصارم) ==================
+# ================== أدوات الرسائل (حذف صارم 100%) ==================
 def safe_delete_message(chat_id, message_id) -> None:
     if not chat_id or not message_id:
         return
@@ -342,8 +342,28 @@ def safe_delete_message(chat_id, message_id) -> None:
 def replace_with_new_message(chat_id, old_message_id, text,
                              reply_markup=None, parse_mode="HTML",
                              disable_web_page_preview=True):
+    """
+    حذف صارم: يحذف الرسالة القديمة، وإذا فشل يحاول تعديلها، ثم يرسل الجديدة.
+    """
     if old_message_id:
-        safe_delete_message(chat_id, old_message_id)
+        # محاولة الحذف
+        try:
+            bot.delete_message(chat_id, old_message_id)
+        except Exception:
+            # فشل الحذف؟ نحاول التعديل
+            try:
+                bot.edit_message_text(
+                    text=text,
+                    chat_id=chat_id,
+                    message_id=old_message_id,
+                    parse_mode=parse_mode,
+                    reply_markup=reply_markup,
+                    disable_web_page_preview=disable_web_page_preview,
+                )
+                return None  # تم التعديل بنجاح
+            except Exception:
+                pass
+
     try:
         return bot.send_message(
             chat_id, text, parse_mode=parse_mode,
@@ -382,7 +402,7 @@ def send_configured_media_message(chat_id, media_key, text,
                             reply_markup=reply_markup, reply_to_message_id=reply_to_message_id)
 
 
-# ================== الإشعارات المنفصلة ==================
+# ================== الإشعارات ==================
 def build_notification_close_markup():
     kb = telebot.types.InlineKeyboardMarkup(row_width=1)
     kb.add(telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"))
@@ -423,10 +443,8 @@ def build_join_notification(user, starts_count: int):
             f"<b>3. الأيدي: <code>{user.id}</code></b>\n"
             f"<b>5. عدد دخول المستخدم البوت: <code>{starts_count}</code></b>")
     kb = telebot.types.InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"),
-        telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"),
-    )
+    kb.add(telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"),
+           telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"))
     return text, kb
 
 
@@ -441,10 +459,8 @@ def build_force_sub_notification(user, force_sub_count: int):
             f"<b>5. عدد التنبيهات بالاشتراك: <code>{force_sub_count}</code></b>\n\n"
             "<b>المستخدم حاول التحميل قبل الاشتراك في القنوات المطلوبة.</b>")
     kb = telebot.types.InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"),
-        telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"),
-    )
+    kb.add(telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"),
+           telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"))
     return text, kb
 
 
@@ -459,10 +475,8 @@ def build_ban_notification(user, blocked_count: int):
             f"<b>5. عدد الذين حظروا البوت: <code>{blocked_count}</code></b>\n\n"
             "<b>قام هذا المستخدم بحظر / إيقاف البوت.</b>")
     kb = telebot.types.InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"),
-        telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"),
-    )
+    kb.add(telebot.types.InlineKeyboardButton(f"مراسلة {name}", url=f"tg://user?id={user.id}"),
+           telebot.types.InlineKeyboardButton("رجوع / إخفاء", callback_data="notif|close"))
     return text, kb
 
 
@@ -708,7 +722,7 @@ def build_force_delete_confirm_markup(idx: int):
     kb.add(telebot.types.InlineKeyboardButton("أحذف الآن", callback_data=f"fsub|del_now|{idx}"),
            telebot.types.InlineKeyboardButton("رجوع", callback_data=f"fsub|view|{idx}"))
     return kb
-# ================== إحصائيات البوت ==================
+    # ================== إحصائيات البوت ==================
 def format_size(num_bytes: int) -> str:
     if num_bytes < 1024:
         return f"{num_bytes} B"
@@ -1341,7 +1355,7 @@ def perform_search_5_results(query: str) -> list:
 
 
 # ================== التحميل الفعلي بعد اختيار النتيجة ==================
-def process_download(selected_result: dict, query: str, chat_id, user_id, status_mid, source_prompt_mid) -> None:
+def process_download(selected_result: dict, query: str, chat_id, user_id, status_mid) -> None:
     global active_downloads
     inflight_key = f"{user_id}:{selected_result['id']}"
 
@@ -1398,7 +1412,6 @@ def process_download(selected_result: dict, query: str, chat_id, user_id, status
                     thumb_file = None
                     if custom_thumb_id:
                         try:
-                            # نحاول إرسال الصورة الخاصة بالمبرمج
                             sent = bot.send_audio(
                                 chat_id,
                                 f,
@@ -1411,7 +1424,6 @@ def process_download(selected_result: dict, query: str, chat_id, user_id, status
                                 reply_markup=markup,
                             )
                         except Exception:
-                            # إذا فشل، أرسل بدون صورة
                             f.seek(0)
                             sent = bot.send_audio(
                                 chat_id,
@@ -1444,11 +1456,8 @@ def process_download(selected_result: dict, query: str, chat_id, user_id, status
 
                 sent_file_id = sent.audio.file_id if (sent and sent.audio) else None
 
-                # حذف كل رسائل الحالة المؤقتة
                 delete_all_temp_status_messages(chat_id, temp_status_mids)
-                safe_delete_message(chat_id, source_prompt_mid)
 
-                # تحديث الكاش
                 if sent_file_id:
                     cache = load_cache()
                     cache["by_track_id"][track_id] = {
@@ -1487,7 +1496,7 @@ def process_download(selected_result: dict, query: str, chat_id, user_id, status
     finally:
         with inflight_lock:
             inflight_keys.discard(inflight_key)
-# ================== مراقبة الحظر والإضافة ==================
+       # ================== مراقبة الحظر والإضافة ==================
 @bot.my_chat_member_handler()
 def on_my_chat_member_update(update):
     chat = update.chat
@@ -1504,10 +1513,8 @@ def on_my_chat_member_update(update):
                         "id": chat.id,
                         "name": (actor.first_name if actor else f"User {chat.id}"),
                         "username": (actor.username if actor else ""),
-                        "blocked": True,
-                        "last_seen": int(time.time()),
-                        "starts_count": 0,
-                        "force_sub_count": 0,
+                        "blocked": True, "last_seen": int(time.time()),
+                        "starts_count": 0, "force_sub_count": 0,
                     }
                 else:
                     st["users"][uid_str]["blocked"] = True
@@ -1528,12 +1535,9 @@ def on_my_chat_member_update(update):
         if old_status in ("left", "kicked", "") and new_status in ("member", "administrator"):
             def _mark_group_added(st):
                 st["chats"][cid_str] = {
-                    "id": chat.id,
-                    "title": chat.title or f"Chat {chat.id}",
-                    "username": getattr(chat, "username", "") or "",
-                    "type": chat.type,
-                    "active": True,
-                    "last_seen": int(time.time()),
+                    "id": chat.id, "title": chat.title or f"Chat {chat.id}",
+                    "username": getattr(chat, "username", "") or "", "type": chat.type,
+                    "active": True, "last_seen": int(time.time()),
                 }
                 st["stats"]["group_adds"] = int(st["stats"].get("group_adds", 0)) + 1
             mutate_state(_mark_group_added)
@@ -1588,6 +1592,49 @@ def on_force_sub_verify_callback(c):
             reply_markup=build_force_sub_prompt_markup(missing),
         )
         bot.answer_callback_query(c.id, "لم يتم العثور على اشتراكك بعد", show_alert=True)
+
+
+# ================== كولباكات التحميل من نتائج البحث ==================
+@bot.callback_query_handler(func=lambda c: c.data.startswith("dl|"))
+def on_download_callback(c):
+    code = c.data.split("|", 1)[1]
+    session = search_sessions.get(code)
+    if not session:
+        bot.answer_callback_query(c.id, "هذا الكود منتهي الصلاحية أو غير موجود. أعد البحث.", show_alert=True)
+        return
+
+    if session["user_id"] != c.from_user.id:
+        bot.answer_callback_query(c.id, "هذا الكود ليس لك.", show_alert=True)
+        return
+
+    # حذف رسالة البحث المدمجة فوراً
+    safe_delete_message(c.message.chat.id, c.message.message_id)
+
+    uid = c.from_user.id
+    subscribed, missing_channels = check_user_force_subscription(uid)
+    if not subscribed:
+        record_stat("force_sub_blocks")
+        send_configured_media_message(
+            c.message.chat.id, "force_sub",
+            build_force_sub_prompt_text(c.from_user, missing_channels),
+            reply_markup=build_force_sub_prompt_markup(missing_channels),
+        )
+        return
+
+    selected = session["result"]
+    status_msg = None
+    try:
+        status_msg = bot.send_message(c.message.chat.id, "<b>جارٍ التحميل...</b>", parse_mode="HTML")
+    except Exception:
+        pass
+    status_mid = status_msg.message_id if status_msg else None
+
+    threading.Thread(
+        target=process_download,
+        args=(selected, session["query"], c.message.chat.id, uid, status_mid),
+        daemon=True,
+    ).start()
+    bot.answer_callback_query(c.id, "بدأ التحميل...")
 
 
 # ================== كولباكات لوحة التحكم ==================
@@ -2085,57 +2132,7 @@ def start(m):
     )
 
 
-# ================== معالج أوامر التحميل (/eicnaowyf) ==================
-@bot.message_handler(func=lambda m: m.text and re.fullmatch(r"/[a-zA-Z0-9]{6,20}", m.text.strip()))
-def handle_download_code(m):
-    uid = m.from_user.id if m.from_user else None
-    if not uid:
-        return
-
-    code = m.text.strip().lstrip("/")
-    session = search_sessions.get(code)
-    if not session:
-        bot.reply_to(m, "<b>هذا الكود منتهي الصلاحية أو غير موجود. أعد البحث.</b>", parse_mode="HTML")
-        return
-
-    if session["user_id"] != uid:
-        bot.reply_to(m, "<b>هذا الكود ليس لك.</b>", parse_mode="HTML")
-        return
-
-    # فحص الاشتراك الإجباري
-    subscribed, missing_channels = check_user_force_subscription(uid)
-    if not subscribed:
-        record_stat("force_sub_blocks")
-        safe_delete_message(m.chat.id, m.message_id)
-        send_configured_media_message(
-            m.chat.id, "force_sub",
-            build_force_sub_prompt_text(m.from_user, missing_channels),
-            reply_markup=build_force_sub_prompt_markup(missing_channels),
-        )
-        return
-
-    # حذف رسالة المستخدم
-    safe_delete_message(m.chat.id, m.message_id)
-
-    selected = session["result"]
-
-    # رسالة حالة
-    status_msg = None
-    try:
-        status_msg = bot.send_message(m.chat.id, "<b>جارٍ التحميل...</b>", parse_mode="HTML")
-    except Exception:
-        pass
-    status_mid = status_msg.message_id if status_msg else None
-
-    # تشغيل التحميل في الخلفية
-    threading.Thread(
-        target=process_download,
-        args=(selected, session["query"], m.chat.id, uid, status_mid, session.get("prompt_mid")),
-        daemon=True,
-    ).start()
-
-
-# ================== معالج الرسائل العام (بحث + 5 نتائج) ==================
+# ================== معالج البحث المدمج (5 نتائج) ==================
 @bot.message_handler(
     content_types=["text", "photo", "video", "animation", "audio", "voice", "document"],
     func=lambda m: True,
@@ -2157,7 +2154,6 @@ def handle_all_messages(m):
 
     record_stat("interactions")
 
-    # فحص الاشتراك
     subscribed, missing_channels = check_user_force_subscription(uid)
     if not subscribed:
         record_stat("force_sub_blocks")
@@ -2188,7 +2184,9 @@ def handle_all_messages(m):
             parse_mode="HTML")
         return
 
-    # البحث
+    # حذف رسالة المستخدم الأصلية (يوت راب) فوراً
+    safe_delete_message(m.chat.id, m.message_id)
+
     prompt_msg = None
     try:
         prompt_msg = bot.send_message(m.chat.id, "<b>جارٍ البحث...</b>", parse_mode="HTML")
@@ -2207,34 +2205,43 @@ def handle_all_messages(m):
                     pass
             return
 
-        # حذف رسالة البحث
-        if prompt_mid:
-            safe_delete_message(m.chat.id, prompt_mid)
+        # بناء الكليشة المدمجة
+        text_lines = [f"<b>نتائج البحث عن: {escape_html(query)}</b>\n"]
+        kb = telebot.types.InlineKeyboardMarkup(row_width=1)
 
-        # إرسال 5 نتائج - كل نتيجة في رسالة مستقلة مع كود
         for idx, r in enumerate(results, start=1):
             code = uuid.uuid4().hex[:10]
             search_sessions[code] = {
-                "user_id": uid,
-                "query": query,
-                "result": r,
-                "created_at": time.time(),
-                "prompt_mid": None,  # لا نحذف شيئاً بعد التحميل
+                "user_id": uid, "query": query, "result": r,
+                "created_at": time.time(), "prompt_mid": None,
             }
 
-            text = (
-                f"<b>النتيجة {idx}</b>\n\n"
-                f"<b>العنوان:</b> {escape_html(r['title'])}\n"
-                f"<b>الفنان:</b> {escape_html(r['uploader'])}\n"
-                f"<b>المدة:</b> <code>{format_duration(r['duration'])}</code>\n\n"
-                f"<b>كود التحميل:</b>\n<code>/{code}</code>"
+            text_lines.append(
+                f"<b>{idx}. {escape_html(r['title'])}</b>\n"
+                f"<b>الفنان: {escape_html(r['uploader'])}</b>\n"
+                f"<b>المدة: {format_duration(r['duration'])}</b>\n"
             )
-            try:
-                bot.send_message(m.chat.id, text, parse_mode="HTML", disable_web_page_preview=True)
-            except Exception as e:
-                log_error("send_search_result", e)
+            kb.add(telebot.types.InlineKeyboardButton(f"تحميل {idx}", callback_data=f"dl|{code}"))
 
-        # تنظيف الجلسات القديمة (أكثر من 30 دقيقة)
+        # تعديل رسالة البحث لتكون هي الكليشة المدمجة
+        if prompt_mid:
+            try:
+                bot.edit_message_text(
+                    text="\n".join(text_lines),
+                    chat_id=m.chat.id,
+                    message_id=prompt_mid,
+                    parse_mode="HTML",
+                    reply_markup=kb,
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                bot.send_message(m.chat.id, "\n".join(text_lines), parse_mode="HTML",
+                                 reply_markup=kb, disable_web_page_preview=True)
+        else:
+            bot.send_message(m.chat.id, "\n".join(text_lines), parse_mode="HTML",
+                             reply_markup=kb, disable_web_page_preview=True)
+
+        # تنظيف الجلسات القديمة
         now = time.time()
         old_keys = [k for k, v in search_sessions.items() if now - v.get("created_at", 0) > 1800]
         for k in old_keys:
@@ -2255,4 +2262,4 @@ if __name__ == "__main__":
             )
         except Exception as e:
             log_error("infinity_polling", e, include_trace=True)
-            time.sleep(5)
+            time.sleep(5)     
