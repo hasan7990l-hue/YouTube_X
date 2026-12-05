@@ -71,6 +71,14 @@ PLATFORMS = {
         "min_duration": 30,
         "filter_albums": False,
     },
+    "ytm": {
+        "label": "YouTube Music",
+        "prefix": "ytmsearch",
+        "icon": "🎧",
+        "commands": ["ميوزك", "يوتيوب", "ytm", "music"],
+        "min_duration": 0,
+        "filter_albums": False,
+    },
 }
 
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
@@ -118,7 +126,7 @@ def default_state_payload() -> dict:
             "starts": 0, "interactions": 0, "bot_blocked": 0, "group_adds": 0,
             "force_sub_blocks": 0, "cache_hits": 0, "downloads_ok": 0,
             "downloads_failed": 0, "dedup_skipped": 0, "broadcasts_sent": 0,
-            "downloads_sc": 0, "downloads_bc": 0, "downloads_dm": 0,
+            "downloads_sc": 0, "downloads_bc": 0, "downloads_dm": 0, "downloads_ytm": 0,
         },
         "users": {},
         "chats": {},
@@ -532,7 +540,7 @@ def build_welcome_text(user) -> str:
     source_name = escape_html(get_live_source_channel_name())
     return (f"<b>أهلاً بك {mention} في {bot_title}</b>\n\n"
             f"<b>بوت تحميل المقاطع الصوتية بصيغة MP3</b>\n"
-            f"<b>يدعم: SoundCloud • Bandcamp • Dailymotion</b>\n\n"
+            f"<b>يدعم: SoundCloud • Bandcamp • Dailymotion • YouTube Music</b>\n\n"
             f"<b>اضغط على «دليل الاستخدام» لمعرفة الأوامر،</b>\n"
             f"<b>و«لمحة عن البوت» لمعرفة كيف تم بناؤه.</b>\n\n"
             f"<b>السورس: <a href=\"{SOURCE_CHANNEL_URL}\">{source_name}</a></b>")
@@ -561,7 +569,8 @@ def build_usage_guide_text() -> str:
         "<b>• <code>يوت [اسم الأغنية]</code> — بحث عام في SoundCloud</b>\n"
         "<b>• <code>ساوند [اسم]</code> أو <code>sc [اسم]</code> — بحث في SoundCloud</b>\n"
         "<b>• <code>باند [اسم]</code> أو <code>bc [اسم]</code> — بحث في Bandcamp</b>\n"
-        "<b>• <code>دايلي [اسم]</code> أو <code>dm [اسم]</code> — بحث في Dailymotion</b>\n\n"
+        "<b>• <code>دايلي [اسم]</code> أو <code>dm [اسم]</code> — بحث في Dailymotion</b>\n"
+        "<b>• <code>ميوزك [اسم]</code> أو <code>يوتيوب [اسم]</code> — بحث في YouTube Music</b>\n\n"
         "<b>━━━ كيف يعمل البوت ━━━</b>\n"
         "<b>1. في الخاص:</b>\n"
         "<b>   أرسل الأمر + اسم الأغنية.</b>\n"
@@ -573,7 +582,8 @@ def build_usage_guide_text() -> str:
         "<b>━━━ الصيغ المدعومة ━━━</b>\n"
         "<b>• روابط SoundCloud مباشرة</b>\n"
         "<b>• روابط Bandcamp مباشرة</b>\n"
-        "<b>• روابط Dailymotion مباشرة</b>\n\n"
+        "<b>• روابط Dailymotion مباشرة</b>\n"
+        "<b>• روابط YouTube / YouTube Music مباشرة</b>\n\n"
         "<b>━━━ الحدود ━━━</b>\n"
         f"<b>• الحد الأقصى للمدة: <code>{MAX_DURATION_SEC // 60} دقيقة</code></b>\n"
         f"<b>• الحد الأقصى للحجم: <code>{MAX_FILE_MB} MB</code></b>\n"
@@ -581,7 +591,8 @@ def build_usage_guide_text() -> str:
         "<b>━━━ ملاحظات ━━━</b>\n"
         "<b>• يجب الاشتراك في قنوات الاشتراك الإجباري أولاً (إن وُجدت).</b>\n"
         "<b>• النتائج المتاحة تُخزّن مؤقتاً لتسريع التحميل لاحقاً.</b>\n"
-        "<b>• إذا لم تظهر نتائج، جرّب كلمات أبسط أو بالإنجليزية.</b>"
+        "<b>• إذا لم تظهر نتائج، جرّب كلمات أبسط أو بالإنجليزية.</b>\n"
+        "<b>• في حال ظهور خطأ في يوتيوب، قد يحتاج المبرمج لتحديث ملف الكوكيز.</b>"
     )
 
 
@@ -868,6 +879,7 @@ def build_full_bot_stats_text() -> str:
         f"<b>• تحميلات SoundCloud: <code>{s.get('downloads_sc', 0)}</code></b>\n"
         f"<b>• تحميلات Bandcamp: <code>{s.get('downloads_bc', 0)}</code></b>\n"
         f"<b>• تحميلات Dailymotion: <code>{s.get('downloads_dm', 0)}</code></b>\n"
+        f"<b>• تحميلات YouTube Music: <code>{s.get('downloads_ytm', 0)}</code></b>\n"
         f"<b>• التسليم من الكاش: <code>{s.get('cache_hits', 0)}</code> | إجمالي مرات الكاش: <code>{total_hits}</code></b>\n"
         f"<b>• الطلبات المكررة المتجاوزة: <code>{s.get('dedup_skipped', 0)}</code></b>\n"
         f"<b>• الرسائل المرسلة في الإذاعة: <code>{s.get('broadcasts_sent', 0)}</code></b>\n"
@@ -1295,6 +1307,24 @@ def clear_cache_data() -> None:
     save_cache(empty_cache_payload())
 
 
+# ================== حد الطلبات ==================
+def check_user_rate_limit(user_id: int):
+    if is_admin(user_id) and not RATE_LIMIT_ADMINS:
+        return True, 0
+    now = time.monotonic()
+    cutoff = now - RATE_WINDOW_SEC
+    with rate_lock:
+        timestamps = [t for t in user_request_times.get(user_id, []) if t > cutoff]
+        if len(timestamps) >= USER_RATE_LIMIT_PER_MIN:
+            oldest = timestamps[0]
+            retry_after = max(1, int(RATE_WINDOW_SEC - (now - oldest)) + 1)
+            user_request_times[user_id] = timestamps
+            return False, retry_after
+        timestamps.append(now)
+        user_request_times[user_id] = timestamps
+        return True, 0
+
+
 # ================== أدوات البحث والتحميل ==================
 def normalize_query(query: str) -> str:
     cleaned = query.strip().lower()
@@ -1324,6 +1354,10 @@ def is_dailymotion_url(text: str) -> bool:
     return bool(re.match(r"^https?://(?:www\.)?(?:dai\.ly|dailymotion\.com)/", text.strip(), re.IGNORECASE))
 
 
+def is_youtube_url(text: str) -> bool:
+    return bool(re.match(r"^https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be|music\.youtube\.com)/", text.strip(), re.IGNORECASE))
+
+
 def detect_platform_from_text(text: str):
     cleaned = text.strip()
     if is_soundcloud_url(cleaned):
@@ -1332,6 +1366,8 @@ def detect_platform_from_text(text: str):
         return "bc", cleaned
     if is_dailymotion_url(cleaned):
         return "dm", cleaned
+    if is_youtube_url(cleaned):
+        return "ytm", cleaned
 
     for key, p in PLATFORMS.items():
         for cmd in p["commands"]:
