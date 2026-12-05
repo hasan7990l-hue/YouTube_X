@@ -1,6 +1,6 @@
 pyTelegramBotAPI
 yt-dlp
 pyrogram
-tgcrypto
-pytgcalls
+TgCryptoRust
+py-tgcalls
 ffmpeg-python
