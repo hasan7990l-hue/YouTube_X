@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import os
 import re
 import sqlite3
 import time
@@ -17,50 +18,79 @@ from telegram.ext import (
     ContextTypes,
 )
 
-# ================== الإعدادات ==================
-WS_URL = "wss://demo-api-eu.po.market/socket.io/?EIO=4&transport=websocket"
-ORIGIN = "https://pocketoption.com"
-SYMBOL = "EURUSD_otc"
+# ================== الإعدادات من البيئة ==================
+WS_URL = os.getenv("WS_URL", "wss://demo-api-eu.po.market/socket.io/?EIO=4&transport=websocket")
+ORIGIN = os.getenv("WS_ORIGIN", "https://pocketoption.com")
+SYMBOL = os.getenv("SYMBOL", "EURUSD_otc")
+DB_PATH = os.getenv("DB_PATH", "candles.db")
 
-# إعدادات المصادقة (استبدل session بالتوكن الجديد عند انتهاء صلاحيته)
-AUTH_JSON = json.dumps(
-    [
-        "auth",
-        {
-            "session": "vtftn12e6f5f5008moitsd6skl",
-            "isDemo": 1,
-            "uid": 27658142,
-            "platform": 2,
-            "isFastHistory": True,
-            "isOptimized": True,
-        },
-    ],
-    separators=(",", ":"),
+BOT_TOKEN = os.getenv(
+    "BOT_TOKEN",
+    "8604552604:AAFyLf32w3VtDrR4_ClGjZp68wwKCZYZDFo",
 )
+CHAT_ID = os.getenv("CHAT_ID", "8456056018")
+PROXY_URL = os.getenv("PROXY_URL", "")
 
-# إعدادات التليجرام
-BOT_TOKEN = "8604552604:AAFyLf32w3VtDrR4_ClGjZp68wwKCZYZDFo"
-CHAT_ID = "8456056018"
-
-# ⚠️ البروكسي (اختياري). اتركه فارغاً "" إذا لم تكن بحاجة إليه.
-# أمثلة: "http://127.0.0.1:7890" أو "socks5://127.0.0.1:1080"
-PROXY_URL = ""
-
-USER_AGENT = (
+USER_AGENT = os.getenv(
+    "WS_USER_AGENT",
     "Mozilla/5.0 (Linux; Android 14; Mobile) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/131.0.0.0 Mobile Safari/537.36"
+    "Chrome/131.0.0.0 Mobile Safari/537.36",
 )
 
-# إعدادات المؤشرات والإشارة
-TIMEFRAME_SEC = 60
-LEAD_SECONDS = 12
-RSI_PERIOD = 14
-RSI_OVERSOLD = 25.0
-RSI_OVERBOUGHT = 75.0
-BB_PERIOD = 20
-BB_STD = 2.0
-HISTORY_OFFSETS = (0, 200, 400, 600)
+TIMEFRAME_SEC = int(os.getenv("TIMEFRAME_SEC", "60"))
+LEAD_SECONDS = int(os.getenv("LEAD_SECONDS", "12"))
+RSI_PERIOD = int(os.getenv("RSI_PERIOD", "14"))
+RSI_OVERSOLD = float(os.getenv("RSI_OVERSOLD", "25"))
+RSI_OVERBOUGHT = float(os.getenv("RSI_OVERBOUGHT", "75"))
+BB_PERIOD = int(os.getenv("BB_PERIOD", "20"))
+BB_STD = float(os.getenv("BB_STD", "2.0"))
+HISTORY_OFFSETS = tuple(
+    int(x) for x in os.getenv("HISTORY_OFFSETS", "0,200,400,600").split(",")
+)
+
+SESSION_FILE = os.getenv("SESSION_FILE", "session.txt")
+
+
+def _read_session() -> str:
+    env_val = os.getenv("SESSION", "").strip()
+    if env_val:
+        return env_val
+    if os.path.exists(SESSION_FILE):
+        try:
+            with open(SESSION_FILE, "r", encoding="utf-8") as f:
+                v = f.read().strip()
+                if v:
+                    return v
+        except Exception:
+            pass
+    return "vtftn12e6f5f5008moitsd6skl"
+
+
+def _write_session(new_session: str) -> None:
+    try:
+        with open(SESSION_FILE, "w", encoding="utf-8") as f:
+            f.write(new_session.strip())
+    except Exception as exc:
+        print(f"[SESSION-WRITE-ERR] {exc}")
+
+
+def build_auth_json() -> str:
+    return json.dumps(
+        [
+            "auth",
+            {
+                "session": _read_session(),
+                "isDemo": int(os.getenv("IS_DEMO", "1")),
+                "uid": int(os.getenv("UID", "27658142")),
+                "platform": 2,
+                "isFastHistory": True,
+                "isOptimized": True,
+            },
+        ],
+        separators=(",", ":"),
+    )
+
 
 HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
 B64_RE = re.compile(r"^[A-Za-z0-9+/=]+$")
@@ -74,7 +104,7 @@ class Tick:
 
 
 class CandleStore:
-    def __init__(self, db_path: str = "candles.db"):
+    def __init__(self, db_path: str = DB_PATH):
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.conn.execute(
             """
@@ -542,6 +572,22 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def cmd_update_session(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if str(update.effective_chat.id) != CHAT_ID:
+        return
+    if not context.args:
+        await update.message.reply_text("الاستخدام: `/update_session <new_session>`", parse_mode="Markdown")
+        return
+    new_session = context.args[0].strip()
+    if len(new_session) < 10:
+        await update.message.reply_text("⚠️ session قصير جداً.")
+        return
+    _write_session(new_session)
+    await update.message.reply_text(
+        "✅ تم حفظ الجلسة الجديدة.\nأعد تشغيل السكربت أو انتظر إعادة الاتصال التلقائية.",
+    )
+
+
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
@@ -605,7 +651,7 @@ async def tg_edit_text(app, chat_id, message_id, text):
 
 
 # ================== المحرك ==================
-async def run_signal_engine(ws_url, symbol, auth_payload, app, chat_id):
+async def run_signal_engine(ws_url, symbol, app, chat_id):
     store = CandleStore()
     additional_headers = build_ws_headers()
 
@@ -626,6 +672,7 @@ async def run_signal_engine(ws_url, symbol, auth_payload, app, chat_id):
 
     while True:
         try:
+            auth_payload = parse_json_compact(build_auth_json(), "AUTH")
             async with websockets.connect(
                 ws_url,
                 additional_headers=additional_headers,
@@ -740,7 +787,8 @@ async def run_signal_engine(ws_url, symbol, auth_payload, app, chat_id):
                                 await tg_send_text(
                                     app, chat_id,
                                     "⚠️ *انتهت صلاحية الجلسة (41)*\n"
-                                    "استخرج SSID جديداً وأعد التشغيل.",
+                                    "استخرج SSID جديداً وأرسله للأمر:\n"
+                                    "`/update_session <new_session>`",
                                 )
                             raise FatalAuthError("41")
 
@@ -909,8 +957,10 @@ async def run_signal_engine(ws_url, symbol, auth_payload, app, chat_id):
 
         except FatalAuthError:
             STATE.connected = False
-            print("[FATAL] 41; stopping.")
-            return
+            print("[FATAL] 41; waiting 30s before retry...")
+            await asyncio.sleep(30)
+            # إعادة المحاولة بعد تحديث الجلسة
+            continue
         except StaleStreamError as stale:
             STATE.connected = False
             print(f"[RECONNECT-STALE] {stale} -> {backoff}s")
@@ -942,16 +992,14 @@ def build_telegram_app():
 
 # ================== التشغيل الرئيسي ==================
 async def main():
-    auth_payload = parse_json_compact(AUTH_JSON, "AUTH")
-
     app = None
     if BOT_TOKEN:
         app = build_telegram_app()
         app.add_handler(CommandHandler("start", cmd_start))
         app.add_handler(CommandHandler("status", cmd_status))
+        app.add_handler(CommandHandler("update_session", cmd_update_session))
         app.add_handler(CallbackQueryHandler(on_callback))
 
-        # إعادة محاولة تهيئة التليجرام حتى لا يتوقف المحرك بسبب الشبكة
         for attempt in range(1, 6):
             try:
                 await app.initialize()
@@ -972,7 +1020,8 @@ async def main():
                     app, CHAT_ID,
                     "🟢 *تم تشغيل محرك الإشارات بنجاح*\n"
                     f"الرمز: `{SYMBOL}`\n"
-                    "استخدم /start للوحة التحكم.",
+                    "استخدم /start للوحة التحكم.\n"
+                    "لتحديث الجلسة: `/update_session <session>`",
                     reply_markup=build_main_keyboard(),
                 )
             except Exception as exc:
@@ -981,14 +1030,14 @@ async def main():
     print(
         f"Starting -> symbol={SYMBOL} "
         f"tg={'ON' if (app and CHAT_ID) else 'DRY'} "
-        f"proxy={'ON' if PROXY_URL else 'OFF'}"
+        f"proxy={'ON' if PROXY_URL else 'OFF'} "
+        f"db={DB_PATH}"
     )
 
     try:
         await run_signal_engine(
             ws_url=WS_URL,
             symbol=SYMBOL,
-            auth_payload=auth_payload,
             app=app,
             chat_id=CHAT_ID,
         )
