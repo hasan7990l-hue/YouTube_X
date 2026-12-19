@@ -8,6 +8,8 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+import aiohttp
+from aiohttp import web
 import numpy as np
 import websockets
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -30,6 +32,7 @@ BOT_TOKEN = os.getenv(
 )
 CHAT_ID = os.getenv("CHAT_ID", "8456056018")
 PROXY_URL = os.getenv("PROXY_URL", "")
+PORT = int(os.getenv("PORT", "8080"))
 
 USER_AGENT = os.getenv(
     "WS_USER_AGENT",
@@ -959,7 +962,6 @@ async def run_signal_engine(ws_url, symbol, app, chat_id):
             STATE.connected = False
             print("[FATAL] 41; waiting 30s before retry...")
             await asyncio.sleep(30)
-            # إعادة المحاولة بعد تحديث الجلسة
             continue
         except StaleStreamError as stale:
             STATE.connected = False
@@ -973,7 +975,31 @@ async def run_signal_engine(ws_url, symbol, app, chat_id):
             backoff = min(backoff * 2, 60)
 
 
-# ================== بناء تطبيق Telegram مع البروكسي ==================
+# ================== Dummy HTTP Server ==================
+async def _handle_health(request):
+    return web.json_response(
+        {
+            "status": "ok",
+            "connected": STATE.connected,
+            "ticks": STATE.total_ticks,
+            "rsi": round(STATE.last_rsi, 2),
+            "symbol": SYMBOL,
+        }
+    )
+
+
+async def start_dummy_http():
+    app = web.Application()
+    app.router.add_get("/", _handle_health)
+    app.router.add_get("/health", _handle_health)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    await site.start()
+    print(f"[HTTP] Dummy server listening on port {PORT}")
+
+
+# ================== بناء تطبيق Telegram ==================
 def build_telegram_app():
     builder = (
         Application.builder()
@@ -992,6 +1018,8 @@ def build_telegram_app():
 
 # ================== التشغيل الرئيسي ==================
 async def main():
+    await start_dummy_http()
+
     app = None
     if BOT_TOKEN:
         app = build_telegram_app()
@@ -1031,7 +1059,7 @@ async def main():
         f"Starting -> symbol={SYMBOL} "
         f"tg={'ON' if (app and CHAT_ID) else 'DRY'} "
         f"proxy={'ON' if PROXY_URL else 'OFF'} "
-        f"db={DB_PATH}"
+        f"port={PORT} db={DB_PATH}"
     )
 
     try:
